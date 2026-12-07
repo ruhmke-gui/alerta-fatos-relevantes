@@ -527,6 +527,8 @@ def main():
     if ARGS.simulacao:
         DB_PATH = os.path.join(PASTA, "simulacao.db")
         empresas = {**empresas, **EMPRESA_DEMO}
+        # Na demonstracao, a empresa ficticia avisa todos os inscritos, para a notificacao chegar.
+        inscricoes = {**inscricoes, "DEMO": sorted({u for us in inscricoes.values() for u in us})}
         docs = coletar_simulacao()
     elif ARGS.cvm_zip:
         docs = coletar_cvm_zip(ARGS.cvm_zip, ARGS.dias)

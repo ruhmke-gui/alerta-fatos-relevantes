@@ -2,7 +2,7 @@
 """Alerta de fatos relevantes da bolsa brasileira - trabalho de faculdade.
 
 Fluxo: coleta -> protocolo novo? -> empresa acompanhada? -> relevante? -> resumo com IA
-       -> alerta (Issue no GitHub, mencionando quem acompanha a empresa) -> historico
+       -> alerta (Issue no GitHub em formato de boletim, mencionando quem acompanha) -> historico
 
 Modos:
   --simulacao        documentos ficticios (ideal para demonstrar na aula)
@@ -19,6 +19,7 @@ Biblioteca padrao do Python 3.9+; pypdf e opcional (extrai o texto do PDF).
 """
 import argparse
 import csv
+import html
 import io
 import json
 import os
@@ -228,30 +229,21 @@ def texto_do_documento(doc):
 
 INSTRUCOES_IA = """Voce escreve alertas para o pequeno investidor pessoa fisica, em portugues do Brasil,
 a partir de um documento oficial entregue por uma empresa a CVM.
-Responda em Markdown, com estas secoes e nada mais:
-
-### O que aconteceu
-(2 a 3 frases simples, sem jargao)
-
-### Numeros-chave
-(ate 5 itens com os numeros mais importantes e o que significam; se nao houver numeros, diga)
-
-### Por que importa
-(2 a 3 frases: o efeito provavel para o acionista, como caixa, lucro, dividendos, risco ou divida)
-
-### Pontos de atencao
-(1 a 3 itens: premissas, incertezas, aprovacoes pendentes, prazos)
-
-### O que acompanhar
-(1 a 3 itens: proximos eventos ou datas citados)
-
-Regras: use somente informacoes do documento; nao invente numeros; se algo nao estiver claro, diga.
-Nao recomende comprar, vender ou manter. Maximo de 250 palavras. O texto pode ter acentos
-quebrados pela extracao do PDF: interprete normalmente."""
+Responda SOMENTE com JSON valido, neste formato:
+{"manchete": "uma frase curta (ate 90 caracteres) com o fato principal e o numero mais importante",
+ "o_que_aconteceu": "2 a 3 frases simples, sem jargao",
+ "numeros": [{"valor": "R$ 1,2 bi", "significado": "o que o numero representa, em ate 12 palavras"}],
+ "por_que_importa": "2 frases: efeito provavel para o acionista (caixa, lucro, dividendos, risco, divida)",
+ "atencao": ["1 a 3 pontos curtos: premissas, incertezas, aprovacoes pendentes"],
+ "acompanhar": [{"data": "dd/mm/aaaa ou periodo", "evento": "o que acontece"}]}
+Ate 4 numeros. Use somente informacoes do documento; nao invente; listas podem ficar vazias.
+Nao recomende comprar, vender ou manter. O texto pode ter acentos quebrados pela extracao do PDF:
+interprete normalmente."""
+CAMPOS_IA = ("manchete", "o_que_aconteceu", "numeros", "por_que_importa", "atencao", "acompanhar")
 
 
 def resumo_ia(doc):
-    """Pede o resumo ao Gemini. Retorna Markdown ou None (sem chave, sem texto ou falha)."""
+    """Pede o resumo ao Gemini. Retorna um dict com CAMPOS_IA ou None (sem chave, sem texto ou falha)."""
     chave = os.environ.get("GEMINI_API_KEY")
     if not chave:
         return None
@@ -264,7 +256,8 @@ def resumo_ia(doc):
     dados = json.dumps({
         "systemInstruction": {"parts": [{"text": INSTRUCOES_IA}]},
         "contents": [{"role": "user", "parts": [{"text": pedido}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096,
+                             "responseMimeType": "application/json"},
     }).encode()
     for modelo in MODELOS_IA:
         req = urllib.request.Request(URL_IA.format(modelo=modelo), data=dados, method="POST",
@@ -275,41 +268,31 @@ def resumo_ia(doc):
             with urllib.request.urlopen(req, timeout=120) as r:
                 bruto = r.read()
             partes = json.loads(bruto)["candidates"][0]["content"]["parts"]
-            resumo = "".join(p.get("text", "") for p in partes if not p.get("thought")).strip()
-            if resumo:
+            texto_ia = "".join(p.get("text", "") for p in partes if not p.get("thought")).strip()
+            resumo = json.loads(texto_ia)
+            if isinstance(resumo, dict) and resumo.get("manchete") and resumo.get("o_que_aconteceu"):
+                for campo in ("numeros", "atencao", "acompanhar"):
+                    if not isinstance(resumo.get(campo), list):
+                        resumo[campo] = []
                 print(f"  (resumo feito pelo modelo {modelo})")
                 return resumo
-            print(f"  ({modelo} respondeu sem texto: {bruto[:300]!r})")
+            print(f"  ({modelo} respondeu fora do formato: {texto_ia[:300]!r})")
         except urllib.error.HTTPError as e:  # 404 = modelo nao existe; 429 = limite gratuito
             print(f"  ({modelo} indisponivel: HTTP {e.code} {e.read()[:200]!r})")
         except Exception as e:
             print(f"  ({modelo} falhou: {e} | resposta: {bruto[:200]!r})")
     print("  (resumo com IA indisponivel: o alerta sai com o assunto)")
     return None
-    texto = texto_do_documento(doc)
-    if not texto.strip():
-        return None
-    pedido = (f"Empresa: {doc.get('Nome_Companhia', '')}\nCategoria: {doc.get('Categoria', '')}\n"
-              f"Assunto: {titulo_doc(doc)}\nData de entrega: {doc.get('Data_Entrega', '')}\n\n"
-              f"Documento:\n{texto[:LIMITE_TEXTO]}")
-    dados = json.dumps({
-        "model": MODELO_IA, "temperature": 0.2, "max_tokens": 900,
-        "messages": [{"role": "system", "content": INSTRUCOES_IA},
-                     {"role": "user", "content": pedido}],
-    }).encode()
-    req = urllib.request.Request(URL_IA, data=dados, method="POST", headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
-        "Accept": "application/json"})
-    bruto = b""
-    try:
-        with urllib.request.urlopen(req, timeout=90) as r:
-            bruto = r.read()
-        return json.loads(bruto)["choices"][0]["message"]["content"].strip()
-    except urllib.error.HTTPError as e:  # sem IA o alerta sai mesmo assim, com o assunto
-        print(f"  (resumo com IA indisponivel: HTTP {e.code} {e.read()[:300]!r})")
-    except Exception as e:
-        print(f"  (resumo com IA indisponivel: {e} | resposta: {bruto[:300]!r})")
-    return None
+
+
+def resumo_texto(r):
+    """Resumo em texto corrido, para o terminal e o log do GitHub Actions."""
+    linhas = [r["manchete"], "", r["o_que_aconteceu"]]
+    linhas += [f"  * {n.get('valor', '')}: {n.get('significado', '')}" for n in r["numeros"]]
+    linhas += ["", "Por que importa: " + r.get("por_que_importa", "")]
+    linhas += [f"  ! {a}" for a in r["atencao"]]
+    linhas += [f"  > {a.get('data', '')}: {a.get('evento', '')}" for a in r["acompanhar"]]
+    return "\n".join(linhas)
 
 
 # ---------- 4. Envio ----------
@@ -323,33 +306,94 @@ def montar_mensagem(doc, nivel, motivo):
     )
 
 
-def montar_issue(doc, nivel, motivo, empresa, resumo, seguidores):
+# Tipo do documento, para a etiqueta do alerta (a primeira regra que bater vale).
+TIPOS = [("Proventos", ["dividendo", "juros sobre capital", "provento"]),
+         ("Recompra de ações", ["recompra", "acoes de emissao da propria"]),
+         ("Assembleia", ["assembleia", "age", "ago"]),
+         ("Dívida", ["debenture", "financiamento", "emissao", "divida"]),
+         ("Resultado", ["resultado", "itr", "dfp", "release"]),
+         ("Esclarecimento", ["esclarecimento", "noticia"])]
+
+
+def tipo_doc(doc):
+    if "fato relevante" in norm(doc.get("Categoria", "")):
+        return "Fato relevante"
+    palavras = set(norm(titulo_doc(doc) + " " + doc.get("Categoria", "")).replace("/", " ").split())
+    texto = norm(titulo_doc(doc) + " " + doc.get("Categoria", ""))
+    for tipo, chaves in TIPOS:
+        if any((c in palavras) if " " not in c and len(c) <= 3 else (c in texto) for c in chaves):
+            return tipo
+    return doc.get("Categoria", "") or "Comunicado"
+
+
+def data_br(iso):
+    """2026-12-02 -> 02/12/2026 (devolve como veio se nao for data ISO)."""
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if len(iso) >= 10 and iso[4] == "-" else iso
+
+
+def celula(texto):
+    """Texto seguro dentro de uma tabela HTML/Markdown da Issue."""
+    return html.escape(str(texto or "")).replace("|", "&#124;").replace("\n", " ")
+
+
+def montar_issue(doc, nivel, motivo, empresa, resumo, seguidores, nome_empresa=None):
+    """Issue no formato de boletim: manchete, numeros em destaque, por que importa, atencao,
+    proximas datas e link para o original. Sem resumo da IA, sai com o assunto do documento."""
     prioridade = "alta" if nivel >= 3 else "media"
     marca = "[SIMULACAO] " if ARGS.simulacao else ""
-    titulo = (f"{marca}[{prioridade.upper()}] {doc.get('Nome_Companhia', '?')}: "
-              f"{titulo_doc(doc)}")[:250]
-    partes = []
+    nome = nome_empresa or doc.get("Nome_Companhia", "?")
+    tipo = tipo_doc(doc)
+    manchete = resumo["manchete"] if resumo else titulo_doc(doc)
+    titulo = f"{marca}{'🔴' if nivel >= 3 else '🟡'} {nome} · {tipo}: {manchete}"[:250]
+    link = doc.get("Link_Download", "")
+
+    p = []
     if ARGS.simulacao:
-        partes.append("> [!NOTE]\n> Dados fictícios de simulação.\n")
+        p.append("> [!NOTE]\n> Dados fictícios de simulação.\n")
+    p.append(f"**{nome}** &nbsp;·&nbsp; `{tipo}` &nbsp;·&nbsp; prioridade {'alta' if nivel >= 3 else 'média'} "
+             f"&nbsp;·&nbsp; entregue à CVM em {data_br(doc.get('Data_Entrega', ''))}")
     if seguidores:
-        partes.append("🔔 Quem acompanha esta empresa: " + " ".join(f"@{u}" for u in seguidores) + "\n")
+        p.append("🔔 Quem acompanha: " + " ".join(f"@{u}" for u in seguidores))
+    p.append(f"## {manchete}")
+
     if resumo:
-        partes.append(resumo + "\n\n_Resumo gerado por IA a partir do documento: pode conter erros; "
-                      "confira no documento original._\n")
+        p.append(resumo["o_que_aconteceu"])
+        nums = [n for n in resumo["numeros"] if isinstance(n, dict) and n.get("valor")][:4]
+        if nums:  # numeros em blocos de destaque, dois por linha
+            linhas = []
+            for i in range(0, len(nums), 2):
+                cels = "".join(f'<td width="50%"><h3>{celula(n["valor"])}</h3>{celula(n.get("significado"))}</td>'
+                               for n in nums[i:i + 2])
+                linhas.append(f"<tr>{cels}</tr>")
+            p.append("<table>" + "".join(linhas) + "</table>")
+        if resumo.get("por_que_importa"):
+            p.append(f"> [!TIP]\n> **Por que importa.** {resumo['por_que_importa']}")
+        aten = [a for a in resumo["atencao"] if a][:3]
+        if aten:
+            p.append("> [!WARNING]\n> **Atenção**\n" + "\n".join(f"> - {a}" for a in aten))
+        datas = [a for a in resumo["acompanhar"] if isinstance(a, dict) and a.get("evento")][:4]
+        if datas:
+            p.append("### 📅 Próximas datas\n\n| Quando | O que acontece |\n|:--|:--|\n" +
+                     "\n".join(f"| **{celula(a.get('data'))}** | {celula(a['evento'])} |" for a in datas))
     else:
-        partes.append(f"**Assunto:** {titulo_doc(doc)}\n\n_(Resumo com IA indisponível nesta execução.)_\n")
-    partes.append(
-        "---\n"
-        f"**Empresa:** {doc.get('Nome_Companhia', '?')} · **Categoria:** {doc.get('Categoria', '')} · "
-        f"**Entregue em:** {doc.get('Data_Entrega', '')} · **Versão:** {doc.get('Versao', '')}\n"
-        f"**Regra que disparou:** {motivo}\n\n"
-        f"[Abrir documento original na CVM]({doc.get('Link_Download', '')})\n\n"
-        "_Alerta informativo, não é recomendação de investimento. Fonte: CVM. Trabalho acadêmico._"
-    )
+        p.append(f"**Assunto:** {titulo_doc(doc)}\n\n_Resumo com IA indisponível nesta execução: "
+                 "leia o documento original._")
+
+    p.append(f"### [📄 Ler o documento original na CVM]({link})")
+    aviso = "Resumo gerado por IA a partir do documento: pode conter erros, confira no original. " if resumo else ""
+    p.append(f"<sub>{aviso}Alerta informativo, não é recomendação de investimento. "
+             "Fonte: CVM. Trabalho acadêmico.</sub>")
+    p.append("<details><summary>Detalhes técnicos</summary>\n\n"
+             f"- **Empresa na CVM:** {doc.get('Nome_Companhia', '?')}\n"
+             f"- **Categoria:** {doc.get('Categoria', '')}\n"
+             f"- **Assunto original:** {titulo_doc(doc)}\n"
+             f"- **Protocolo:** {doc.get('Protocolo_Entrega', '')} (versão {doc.get('Versao', '')})\n"
+             f"- **Regra que disparou:** {motivo}\n\n</details>")
+
     etiquetas = [f"alerta-{prioridade}", f"empresa-{empresa.lower()}"]
     if ARGS.simulacao:
         etiquetas.append("simulacao")
-    return titulo, "\n".join(partes), etiquetas
+    return titulo, "\n\n".join(p), etiquetas
 
 
 def criar_issue(titulo, corpo, etiquetas):
@@ -413,10 +457,11 @@ def rodar(docs, empresas, inscricoes):
             print("\n" + "-" * 60 + "\n" + msg)
             resumo = resumo_ia(doc)
             if resumo:
-                print("\n" + resumo)
+                print("\n" + resumo_texto(resumo))
             print("-" * 60)
             titulo, corpo, etiquetas = montar_issue(doc, nivel, motivo, empresa, resumo,
-                                                    inscricoes.get(empresa, []))
+                                                    inscricoes.get(empresa, []),
+                                                    empresas[empresa].get("nome"))
             if criar_issue(titulo, corpo, etiquetas) is False:
                 print("  (nao registrado no historico: sera tentado de novo na proxima execucao)\n")
                 continue

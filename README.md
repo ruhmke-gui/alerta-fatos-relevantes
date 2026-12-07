@@ -13,8 +13,8 @@ Fonte (CVM, conjunto IPE)
    -> protocolo novo?              (não: descarta, já foi processado)
    -> empresa acompanhada?         (Sanepar, Copel, MBRF; não: ignora)
    -> relevante pelas regras?      (não: arquiva sem alerta)
-   -> IA lê o PDF e resume         (o que aconteceu, números, por que importa, atenção)
-   -> alerta = Issue no GitHub     (menciona quem escolheu a empresa no formulário)
+   -> IA lê o PDF e resume         (manchete, números, por que importa, atenção, datas)
+   -> alerta = Issue no GitHub     (formato de boletim; menciona quem escolheu a empresa)
    -> registro no histórico (alertas.db)
 ```
 
@@ -26,6 +26,9 @@ Fonte (CVM, conjunto IPE)
   um resumo para o investidor tomar decisão. A chave fica no secret `GEMINI_API_KEY` do repositório.
   Sem IA disponível, o alerta sai com o assunto. No plano gratuito o Google pode usar o conteúdo
   enviado para melhorar seus produtos; aqui só vão documentos públicos da CVM.
+- **Formato do alerta:** a IA devolve os campos separados (JSON) e o script monta a Issue: título com
+  a manchete, números-chave em destaque, "Por que importa", pontos de atenção, próximas datas e o link
+  para o documento original. Sem IA, a Issue sai com o assunto do documento.
 - **Escolha das empresas:** aba **Issues** -> **New issue** -> "Quero acompanhar empresas". Marque as
   empresas e envie: o robô registra em `inscricoes.json`, responde e fecha o pedido. Os próximos
   alertas daquela empresa mencionam você, e o GitHub te notifica. Empresas possíveis: `empresas.json`.

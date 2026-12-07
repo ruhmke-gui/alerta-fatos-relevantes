@@ -25,6 +25,7 @@ import os
 import sqlite3
 import sys
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -264,13 +265,16 @@ def resumo_ia(doc):
     req = urllib.request.Request(URL_IA, data=dados, method="POST", headers={
         "Authorization": f"Bearer {token}", "Content-Type": "application/json",
         "Accept": "application/json"})
+    bruto = b""
     try:
         with urllib.request.urlopen(req, timeout=90) as r:
-            resposta = json.load(r)
-        return resposta["choices"][0]["message"]["content"].strip()
-    except Exception as e:  # sem IA o alerta sai mesmo assim, com o assunto
-        print(f"  (resumo com IA indisponivel: {e})")
-        return None
+            bruto = r.read()
+        return json.loads(bruto)["choices"][0]["message"]["content"].strip()
+    except urllib.error.HTTPError as e:  # sem IA o alerta sai mesmo assim, com o assunto
+        print(f"  (resumo com IA indisponivel: HTTP {e.code} {e.read()[:300]!r})")
+    except Exception as e:
+        print(f"  (resumo com IA indisponivel: {e} | resposta: {bruto[:300]!r})")
+    return None
 
 
 # ---------- 4. Envio ----------

@@ -1,0 +1,50 @@
+name: Alerta de fatos relevantes
+
+on:
+  schedule:
+    - cron: "0 11 * * *"   # 8h de Brasilia (11h UTC): pega o que saiu desde o fechamento
+    - cron: "0 21 * * *"   # 18h de Brasilia (21h UTC): fechamento do pregao
+  workflow_dispatch:        # botao "Run workflow" para rodar na hora (ex.: na aula)
+    inputs:
+      modo:
+        description: "cvm = dados reais da CVM; simulacao = dados ficticios"
+        type: choice
+        options: [cvm, simulacao]
+        default: cvm
+
+permissions:
+  contents: write   # salvar o historico (alertas.db) no repositorio
+  issues: write     # abrir uma Issue por alerta
+
+concurrency:
+  group: alerta
+  cancel-in-progress: false
+
+jobs:
+  alerta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Rodar o alerta
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODO: ${{ inputs.modo || 'cvm' }}
+        run: |
+          if [ "$MODO" = "simulacao" ]; then
+            python alerta_fatos_relevantes.py --simulacao --reset
+          else
+            python alerta_fatos_relevantes.py --cvm-ano "$(TZ=America/Sao_Paulo date +%Y)" --dias 7
+          fi
+
+      - name: Salvar historico (evita alerta repetido)
+        if: ${{ (inputs.modo || 'cvm') == 'cvm' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add alertas.db
+          git diff --cached --quiet || (git commit -m "Atualiza historico de alertas" && git push)

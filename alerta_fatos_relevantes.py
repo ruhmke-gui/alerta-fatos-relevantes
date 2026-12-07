@@ -23,6 +23,7 @@ import html
 import io
 import json
 import os
+import re
 import sqlite3
 import sys
 import unicodedata
@@ -55,7 +56,7 @@ PALAVRAS_ALTA = [
 ]
 PALAVRAS_MEDIA = [
     "dividendo", "juros sobre capital", "recompra", "diretoria",
-    "resultado", "emissao", "debenture", "acordo",
+    "resultado", "emissao", "debenture", "acordo", "aumento de capital", "aumento do capital",
 ]
 # Comunicados de rotina que NAO devem gerar alerta.
 IGNORAR = ["calendario de eventos", "reuniao da administracao", "outros comunicados"]
@@ -175,6 +176,11 @@ def empresa_acompanhada(doc, empresas):
     return None
 
 
+def tem_palavra(texto, palavra):
+    """A palavra aparece e nao esta negada: 'sem bonificacao' nao conta como bonificacao."""
+    return re.search(r"(?<!\bsem )(?<!\bnao )(?<!\bnem )" + re.escape(palavra), texto) is not None
+
+
 def relevancia(doc):
     """Retorna (nivel, motivo). nivel: 3 alta, 2 media, 0 ignorar."""
     categoria = norm(doc.get("Categoria", ""))
@@ -184,10 +190,10 @@ def relevancia(doc):
     if any(c in categoria for c in CATEGORIAS_ALTA):
         return 3, "categoria: fato relevante"
     for p in PALAVRAS_ALTA:
-        if p in assunto:
+        if tem_palavra(assunto, p):
             return 3, f"palavra-chave: {p}"
     for p in PALAVRAS_MEDIA:
-        if p in assunto:
+        if tem_palavra(assunto, p):
             return 2, f"palavra-chave: {p}"
     return 0, "sem regra aplicavel"
 
@@ -236,7 +242,15 @@ Responda SOMENTE com JSON valido, neste formato:
  "por_que_importa": "2 frases: efeito provavel para o acionista (caixa, lucro, dividendos, risco, divida)",
  "atencao": ["1 a 3 pontos curtos: premissas, incertezas, aprovacoes pendentes"],
  "acompanhar": [{"data": "dd/mm/aaaa ou periodo", "evento": "o que acontece"}]}
-Ate 4 numeros. Use somente informacoes do documento; nao invente; listas podem ficar vazias.
+Ate 4 numeros, e so os que ajudam o investidor a medir o efeito: valores em R$, valor por acao,
+percentuais, quantidades de acoes, prazos de pagamento. NAO inclua numeros de ordem (ex.: "130a
+assembleia"), numeros de artigos ou resolucoes, multas processuais, CNPJ ou horarios. Datas vao
+so em "acompanhar", nunca em "numeros".
+"por_que_importa" deve ser especifico deste documento: ligue um numero ou fato concreto ao efeito
+para o acionista e compare com algo do documento quando houver (ex.: ano anterior, tamanho da divida).
+Evite frases que serviriam para qualquer empresa (ex.: "pode pressionar a divida no curto prazo").
+Se o documento nao permitir avaliar o efeito, diga isso em uma frase.
+Use somente informacoes do documento; nao invente; listas podem ficar vazias.
 Nao recomende comprar, vender ou manter. O texto pode ter acentos quebrados pela extracao do PDF:
 interprete normalmente."""
 CAMPOS_IA = ("manchete", "o_que_aconteceu", "numeros", "por_que_importa", "atencao", "acompanhar")
@@ -331,6 +345,17 @@ def data_br(iso):
     return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if len(iso) >= 10 and iso[4] == "-" else iso
 
 
+def ja_passou(data_txt, hoje=None):
+    """True se a data (dd/mm/aaaa) ja passou. Periodos e textos livres contam como futuros."""
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(data_txt or "").strip())
+    if not m:
+        return False
+    try:
+        return date(int(m[3]), int(m[2]), int(m[1])) < (hoje or date.today())
+    except ValueError:
+        return False
+
+
 def celula(texto):
     """Texto seguro dentro de uma tabela HTML/Markdown da Issue."""
     return html.escape(str(texto or "")).replace("|", "&#124;").replace("\n", " ")
@@ -341,7 +366,7 @@ def montar_issue(doc, nivel, motivo, empresa, resumo, seguidores, nome_empresa=N
     proximas datas e link para o original. Sem resumo da IA, sai com o assunto do documento."""
     prioridade = "alta" if nivel >= 3 else "media"
     marca = "[SIMULACAO] " if ARGS.simulacao else ""
-    nome = nome_empresa or doc.get("Nome_Companhia", "?")
+    nome = (nome_empresa or doc.get("Nome_Companhia", "?")).split(" (")[0]  # "MBRF (Marfrig + BRF)" -> "MBRF"
     tipo = tipo_doc(doc)
     manchete = resumo["manchete"] if resumo else titulo_doc(doc)
     titulo = f"{marca}{'🔴' if nivel >= 3 else '🟡'} {nome} · {tipo}: {manchete}"[:250]
@@ -358,7 +383,9 @@ def montar_issue(doc, nivel, motivo, empresa, resumo, seguidores, nome_empresa=N
 
     if resumo:
         p.append(resumo["o_que_aconteceu"])
-        nums = [n for n in resumo["numeros"] if isinstance(n, dict) and n.get("valor")][:4]
+        nums = [n for n in resumo["numeros"] if isinstance(n, dict) and n.get("valor")
+                and not re.fullmatch(r"\d+\s*[ªºoa]?|\d{1,2}/\d{1,2}(/\d{2,4})?",
+                                     str(n["valor"]).strip())][:4]  # sem "130ª" nem datas soltas
         if nums:  # numeros em blocos de destaque, dois por linha
             linhas = []
             for i in range(0, len(nums), 2):
@@ -367,14 +394,19 @@ def montar_issue(doc, nivel, motivo, empresa, resumo, seguidores, nome_empresa=N
                 linhas.append(f"<tr>{cels}</tr>")
             p.append("<table>" + "".join(linhas) + "</table>")
         if resumo.get("por_que_importa"):
-            p.append(f"> [!TIP]\n> **Por que importa.** {resumo['por_que_importa']}")
+            p.append(f"> 💡 **Por que importa.** {resumo['por_que_importa']}")
         aten = [a for a in resumo["atencao"] if a][:3]
         if aten:
-            p.append("> [!WARNING]\n> **Atenção**\n" + "\n".join(f"> - {a}" for a in aten))
+            p.append("> ⚠️ **Atenção**\n>\n" + "\n".join(f"> - {a}" for a in aten))
         datas = [a for a in resumo["acompanhar"] if isinstance(a, dict) and a.get("evento")][:4]
-        if datas:
-            p.append("### 📅 Próximas datas\n\n| Quando | O que acontece |\n|:--|:--|\n" +
-                     "\n".join(f"| **{celula(a.get('data'))}** | {celula(a['evento'])} |" for a in datas))
+        if datas:  # datas vencidas ficam riscadas: a base da CVM chega com ate uma semana de atraso
+            linhas = []
+            for a in datas:
+                if ja_passou(a.get("data")):
+                    linhas.append(f"| ~~{celula(a.get('data'))}~~ <sub>já passou</sub> | ~~{celula(a['evento'])}~~ |")
+                else:
+                    linhas.append(f"| **{celula(a.get('data'))}** | {celula(a['evento'])} |")
+            p.append("### 📅 Datas\n\n| Quando | O que acontece |\n|:--|:--|\n" + "\n".join(linhas))
     else:
         p.append(f"**Assunto:** {titulo_doc(doc)}\n\n_Resumo com IA indisponível nesta execução: "
                  "leia o documento original._")

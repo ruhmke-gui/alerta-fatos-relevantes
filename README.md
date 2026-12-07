@@ -10,10 +10,11 @@ de empresas listadas na B3, a partir dos documentos públicos entregues à CVM.
 ```
 Fonte (CVM, conjunto IPE)
    -> coleta dos documentos dos últimos 7 dias
-   -> protocolo novo?            (não: descarta, já foi processado)
-   -> empresa na watchlist?      (não: ignora)
-   -> relevante pelas regras?    (não: arquiva sem alerta)
-   -> alerta = Issue no GitHub   (quem dá "Watch" no repositório é notificado)
+   -> protocolo novo?              (não: descarta, já foi processado)
+   -> empresa acompanhada?         (Sanepar, Copel, MBRF; não: ignora)
+   -> relevante pelas regras?      (não: arquiva sem alerta)
+   -> IA lê o PDF e resume         (o que aconteceu, números, por que importa, atenção)
+   -> alerta = Issue no GitHub     (menciona quem escolheu a empresa no formulário)
    -> registro no histórico (alertas.db)
 ```
 
@@ -21,8 +22,12 @@ Fonte (CVM, conjunto IPE)
   e palavras-chave como aquisição, fusão, dividendo e juros sobre capital).
 - **Recorrência:** o GitHub Actions roda o script na nuvem todos os dias às **8h** (o que saiu desde o
   fechamento, antes da abertura às 10h) e às **18h** (fechamento). O computador pode estar desligado.
-- **Notificação:** cada alerta vira uma Issue. Para receber, clique em **Watch** no repositório.
-  Não há cadastro de e-mail nem senha: o GitHub usa uma chave temporária criada a cada execução.
+- **IA:** o texto do PDF vai para um modelo do **GitHub Models** (gratuito, com limite diário), que
+  escreve um resumo para o investidor tomar decisão. Sem IA disponível, o alerta sai com o assunto.
+- **Escolha das empresas:** aba **Issues** -> **New issue** -> "Quero acompanhar empresas". Marque as
+  empresas e envie: o robô registra em `inscricoes.json`, responde e fecha o pedido. Os próximos
+  alertas daquela empresa mencionam você, e o GitHub te notifica. Empresas possíveis: `empresas.json`.
+- **Sem senhas:** nada de e-mail ou chave pessoal; o GitHub usa uma chave temporária a cada execução.
 
 ## Como rodar
 
@@ -42,4 +47,5 @@ python alerta_fatos_relevantes.py --cvm-ano 2026 --dias 7
 - A base IPE da CVM é atualizada **semanalmente**; tempo quase real exigiria outra fonte (Empresas.NET).
 - O horário do GitHub Actions pode atrasar alguns minutos.
 - Relevância por regras fixas erra: assuntos sem palavra-chave passam batido.
-- Próximo passo (fase 2): usar IA para resumir o PDF do documento e avaliar o impacto.
+- O resumo da IA pode errar: o alerta sempre traz o link para o documento original.
+- Precisa de conta no GitHub para escolher empresas e ser notificado.

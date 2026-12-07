@@ -11,13 +11,18 @@ on:
         type: choice
         options: [cvm, simulacao]
         default: cvm
+      dias:
+        description: "Janela de dias (modo cvm)"
+        type: number
+        default: 7
 
 permissions:
   contents: write   # salvar o historico (alertas.db) no repositorio
   issues: write     # abrir uma Issue por alerta
+  models: read      # resumo com IA pelo GitHub Models (gratuito, sem chave pessoal)
 
 concurrency:
-  group: alerta
+  group: escrita-no-repositorio
   cancel-in-progress: false
 
 jobs:
@@ -30,15 +35,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Instalar leitor de PDF
+        run: pip install --quiet pypdf
+
       - name: Rodar o alerta
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MODO: ${{ inputs.modo || 'cvm' }}
+          DIAS: ${{ inputs.dias || 7 }}
         run: |
           if [ "$MODO" = "simulacao" ]; then
             python alerta_fatos_relevantes.py --simulacao --reset
           else
-            python alerta_fatos_relevantes.py --cvm-ano "$(TZ=America/Sao_Paulo date +%Y)" --dias 7
+            python alerta_fatos_relevantes.py --cvm-ano "$(TZ=America/Sao_Paulo date +%Y)" --dias "$DIAS"
           fi
 
       - name: Salvar historico (evita alerta repetido)
@@ -47,4 +56,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add alertas.db
-          git diff --cached --quiet || (git commit -m "Atualiza historico de alertas" && git push)
+          git diff --cached --quiet || (git commit -m "Atualiza historico de alertas" && git pull --rebase && git push)

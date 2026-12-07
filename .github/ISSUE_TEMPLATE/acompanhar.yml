@@ -1,0 +1,23 @@
+name: Quero acompanhar empresas
+description: Escolha as empresas e receba um aviso a cada fato relevante delas.
+title: "Inscrição de acompanhamento"
+labels: ["inscricao"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Marque as empresas que você quer acompanhar e clique em **Create**.
+        Quando sair um fato relevante de uma delas, o alerta vai **mencionar você** e o GitHub te notifica.
+
+        - Para mudar suas escolhas, envie o formulário de novo: vale a última versão.
+        - Para parar de receber, envie sem marcar nenhuma empresa.
+
+        _Alertas informativos, não são recomendação de investimento._
+  - type: checkboxes
+    id: empresas
+    attributes:
+      label: Empresas
+      options:
+        - label: Sanepar
+        - label: Copel
+        - label: MBRF (Marfrig + BRF)

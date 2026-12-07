@@ -1,0 +1,5 @@
+{
+  "SANEPAR": {"nome": "Sanepar", "busca": ["SANEPAR"]},
+  "COPEL": {"nome": "Copel", "busca": ["COPEL"]},
+  "MBRF": {"nome": "MBRF (Marfrig + BRF)", "busca": ["MBRF", "MARFRIG", "BRF S.A"]}
+}

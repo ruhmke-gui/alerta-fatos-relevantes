@@ -520,6 +520,8 @@ def main():
     g.add_argument("--cvm-ano", type=int, metavar="ANO")
     p.add_argument("--dias", type=int, default=7, help="janela de dias (modos CVM)")
     p.add_argument("--reset", action="store_true", help="apaga o historico antes de rodar")
+    p.add_argument("--protocolos", default="",
+                   help="so estes protocolos da CVM, separados por virgula (ex.: alertas escolhidos para a aula)")
     ARGS = p.parse_args()
 
     empresas = ler_json(ARQ_EMPRESAS, {})
@@ -534,6 +536,9 @@ def main():
         docs = coletar_cvm_zip(ARGS.cvm_zip, ARGS.dias)
     else:
         docs = coletar_cvm_ano(ARGS.cvm_ano, ARGS.dias)
+    escolhidos = {x.strip() for x in ARGS.protocolos.split(",") if x.strip()}
+    if escolhidos:
+        docs = [d for d in docs if d.get("Protocolo_Entrega") in escolhidos]
     rodar(docs, empresas, inscricoes)
 
 

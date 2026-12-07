@@ -15,6 +15,10 @@ on:
         description: "Janela de dias (modo cvm)"
         type: number
         default: 7
+      protocolos:
+        description: "Opcional: so estes protocolos da CVM, separados por virgula"
+        type: string
+        default: ""
 
 permissions:
   contents: write   # salvar o historico (alertas.db) no repositorio
@@ -45,11 +49,12 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # resumo com IA (plano gratuito)
           MODO: ${{ inputs.modo || 'cvm' }}
           DIAS: ${{ inputs.dias || 7 }}
+          PROTOCOLOS: ${{ inputs.protocolos || '' }}
         run: |
           if [ "$MODO" = "simulacao" ]; then
             python alerta_fatos_relevantes.py --simulacao --reset
           else
-            python alerta_fatos_relevantes.py --cvm-ano "$(TZ=America/Sao_Paulo date +%Y)" --dias "$DIAS"
+            python alerta_fatos_relevantes.py --cvm-ano "$(TZ=America/Sao_Paulo date +%Y)" --dias "$DIAS" --protocolos "$PROTOCOLOS"
           fi
 
       - name: Salvar historico (evita alerta repetido)

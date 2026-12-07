@@ -12,8 +12,8 @@ Modos:
 Empresas acompanhadas: empresas.json. Quem acompanha cada uma: inscricoes.json
 (preenchido pelo formulario "Quero acompanhar empresas" do repositorio).
 
-Resumo com IA: GitHub Models (gratuito, usa o GITHUB_TOKEN do GitHub Actions; nenhuma
-chave pessoal). Sem token, sem PDF ou com falha, o alerta sai com o assunto do documento.
+Resumo com IA: API do Google Gemini, plano gratuito (chave em GEMINI_API_KEY, guardada como
+secret do GitHub, nunca no codigo). Sem chave, sem PDF ou com falha, o alerta sai com o assunto.
 
 Biblioteca padrao do Python 3.9+; pypdf e opcional (extrai o texto do PDF).
 """
@@ -37,9 +37,13 @@ DB_PATH = os.path.join(PASTA, "alertas.db")
 ARQ_EMPRESAS = os.path.join(PASTA, "empresas.json")
 ARQ_INSCRICOES = os.path.join(PASTA, "inscricoes.json")
 
-MODELO_IA = os.environ.get("MODELO_IA", "openai/gpt-4.1-mini")
-URL_IA = "https://models.github.ai/inference/chat/completions"
-LIMITE_TEXTO = 12000  # caracteres do documento enviados a IA (limite do plano gratuito)
+# Modelos gratuitos do Gemini, em ordem de preferencia: se um nao existir ou estourar o
+# limite do plano gratuito, tenta o proximo. MODELO_IA (variavel de ambiente) fixa um so.
+MODELOS_IA = ([os.environ["MODELO_IA"]] if os.environ.get("MODELO_IA") else
+              ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+               "gemini-3-flash-preview"])
+URL_IA = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+LIMITE_TEXTO = 30000  # caracteres do documento enviados a IA
 
 # Regras de relevancia (script, sem IA). Peso 3 = alta, 2 = media.
 CATEGORIAS_ALTA = ["fato relevante"]
@@ -247,10 +251,41 @@ quebrados pela extracao do PDF: interprete normalmente."""
 
 
 def resumo_ia(doc):
-    """Pede o resumo ao GitHub Models. Retorna Markdown ou None (sem token, sem texto ou falha)."""
-    token = os.environ.get("GITHUB_TOKEN")
-    if not token:
+    """Pede o resumo ao Gemini. Retorna Markdown ou None (sem chave, sem texto ou falha)."""
+    chave = os.environ.get("GEMINI_API_KEY")
+    if not chave:
         return None
+    texto = texto_do_documento(doc)
+    if not texto.strip():
+        return None
+    pedido = (f"Empresa: {doc.get('Nome_Companhia', '')}\nCategoria: {doc.get('Categoria', '')}\n"
+              f"Assunto: {titulo_doc(doc)}\nData de entrega: {doc.get('Data_Entrega', '')}\n\n"
+              f"Documento:\n{texto[:LIMITE_TEXTO]}")
+    dados = json.dumps({
+        "systemInstruction": {"parts": [{"text": INSTRUCOES_IA}]},
+        "contents": [{"role": "user", "parts": [{"text": pedido}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
+    }).encode()
+    for modelo in MODELOS_IA:
+        req = urllib.request.Request(URL_IA.format(modelo=modelo), data=dados, method="POST",
+                                     headers={"x-goog-api-key": chave,
+                                              "Content-Type": "application/json"})
+        bruto = b""
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                bruto = r.read()
+            partes = json.loads(bruto)["candidates"][0]["content"]["parts"]
+            resumo = "".join(p.get("text", "") for p in partes if not p.get("thought")).strip()
+            if resumo:
+                print(f"  (resumo feito pelo modelo {modelo})")
+                return resumo
+            print(f"  ({modelo} respondeu sem texto: {bruto[:300]!r})")
+        except urllib.error.HTTPError as e:  # 404 = modelo nao existe; 429 = limite gratuito
+            print(f"  ({modelo} indisponivel: HTTP {e.code} {e.read()[:200]!r})")
+        except Exception as e:
+            print(f"  ({modelo} falhou: {e} | resposta: {bruto[:200]!r})")
+    print("  (resumo com IA indisponivel: o alerta sai com o assunto)")
+    return None
     texto = texto_do_documento(doc)
     if not texto.strip():
         return None

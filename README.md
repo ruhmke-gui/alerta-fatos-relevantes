@@ -22,8 +22,10 @@ Fonte (CVM, conjunto IPE)
   e palavras-chave como aquisição, fusão, dividendo e juros sobre capital).
 - **Recorrência:** o GitHub Actions roda o script na nuvem todos os dias às **8h** (o que saiu desde o
   fechamento, antes da abertura às 10h) e às **18h** (fechamento). O computador pode estar desligado.
-- **IA:** o texto do PDF vai para um modelo do **GitHub Models** (gratuito, com limite diário), que
-  escreve um resumo para o investidor tomar decisão. Sem IA disponível, o alerta sai com o assunto.
+- **IA:** o texto do PDF vai para o **Google Gemini** (plano gratuito, com limite diário), que escreve
+  um resumo para o investidor tomar decisão. A chave fica no secret `GEMINI_API_KEY` do repositório.
+  Sem IA disponível, o alerta sai com o assunto. No plano gratuito o Google pode usar o conteúdo
+  enviado para melhorar seus produtos; aqui só vão documentos públicos da CVM.
 - **Escolha das empresas:** aba **Issues** -> **New issue** -> "Quero acompanhar empresas". Marque as
   empresas e envie: o robô registra em `inscricoes.json`, responde e fecha o pedido. Os próximos
   alertas daquela empresa mencionam você, e o GitHub te notifica. Empresas possíveis: `empresas.json`.

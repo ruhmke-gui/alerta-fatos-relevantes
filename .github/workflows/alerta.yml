@@ -19,7 +19,6 @@ on:
 permissions:
   contents: write   # salvar o historico (alertas.db) no repositorio
   issues: write     # abrir uma Issue por alerta
-  models: read      # resumo com IA pelo GitHub Models (gratuito, sem chave pessoal)
 
 concurrency:
   group: escrita-no-repositorio
@@ -41,6 +40,7 @@ jobs:
       - name: Rodar o alerta
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # resumo com IA (plano gratuito)
           MODO: ${{ inputs.modo || 'cvm' }}
           DIAS: ${{ inputs.dias || 7 }}
         run: |
